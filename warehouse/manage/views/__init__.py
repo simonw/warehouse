@@ -973,6 +973,26 @@ class ProvisionMacaroonViews:
         return sorted(project.normalized_name for project in self.request.user.projects)
 
     @property
+    def tokens_with_trusted_publishing_count(self):
+        count = 0
+        for macaroon in self.request.user.macaroons:
+            project_ids: list[str] = []
+            for caveat in macaroon.caveats:
+                if isinstance(caveat, caveats.ProjectID):
+                    project_ids = caveat.project_ids
+                    break
+            if not project_ids:
+                continue
+            projects = (
+                self.request.db.query(Project)
+                .filter(Project.id.in_(project_ids))
+                .all()
+            )
+            if projects and all(project.oidc_publishers for project in projects):
+                count += 1
+        return count
+
+    @property
     def default_response(self):
         return {
             "project_names": self.project_names,
@@ -987,6 +1007,9 @@ class ProvisionMacaroonViews:
                 username=self.request.user.username,
                 user_service=self.user_service,
                 macaroon_service=self.macaroon_service,
+            ),
+            "tokens_with_trusted_publishing_count": (
+                self.tokens_with_trusted_publishing_count
             ),
         }
 

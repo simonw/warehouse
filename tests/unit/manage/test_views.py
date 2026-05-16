@@ -57,6 +57,7 @@ from warehouse.utils.paginate import paginate_url_factory
 
 from ...common.db.accounts import EmailFactory, UserFactory
 from ...common.db.macaroons import MacaroonFactory
+from ...common.db.oidc import GitHubPublisherFactory
 from ...common.db.organizations import (
     OrganizationFactory,
     OrganizationProjectFactory,
@@ -2188,6 +2189,13 @@ class TestProvisionMacaroonViews:
             views.ProvisionMacaroonViews, "project_names", project_names
         )
 
+        tokens_with_trusted_publishing_count = pretend.stub()
+        monkeypatch.setattr(
+            views.ProvisionMacaroonViews,
+            "tokens_with_trusted_publishing_count",
+            tokens_with_trusted_publishing_count,
+        )
+
         request = pretend.stub(
             user=pretend.stub(id=pretend.stub(), username=pretend.stub()),
             find_service=lambda interface, **kw: {
@@ -2202,7 +2210,152 @@ class TestProvisionMacaroonViews:
             "project_names": project_names,
             "create_macaroon_form": create_macaroon_obj,
             "delete_macaroon_form": delete_macaroon_obj,
+            "tokens_with_trusted_publishing_count": (
+                tokens_with_trusted_publishing_count
+            ),
         }
+
+    def test_tokens_with_trusted_publishing_count_no_macaroons(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 0
+
+    def test_tokens_with_trusted_publishing_count_user_scoped(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        macaroon = MacaroonFactory.create(user_id=user.id)
+        macaroon.caveats = [caveats.RequestUser(user_id=str(user.id))]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 0
+
+    def test_tokens_with_trusted_publishing_count_project_without_tp(
+        self, db_request
+    ):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        project = ProjectFactory.create()
+
+        macaroon = MacaroonFactory.create(user_id=user.id)
+        macaroon.caveats = [
+            caveats.ProjectName(normalized_names=[project.normalized_name]),
+            caveats.ProjectID(project_ids=[str(project.id)]),
+        ]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 0
+
+    def test_tokens_with_trusted_publishing_count_project_with_tp(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        project = ProjectFactory.create()
+        GitHubPublisherFactory.create(projects=[project])
+
+        macaroon = MacaroonFactory.create(user_id=user.id)
+        macaroon.caveats = [
+            caveats.ProjectName(normalized_names=[project.normalized_name]),
+            caveats.ProjectID(project_ids=[str(project.id)]),
+        ]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 1
+
+    def test_tokens_with_trusted_publishing_count_all_projects_tp(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        project_a = ProjectFactory.create()
+        project_b = ProjectFactory.create()
+        GitHubPublisherFactory.create(projects=[project_a])
+        GitHubPublisherFactory.create(projects=[project_b])
+
+        macaroon = MacaroonFactory.create(user_id=user.id)
+        macaroon.caveats = [
+            caveats.ProjectName(
+                normalized_names=[project_a.normalized_name, project_b.normalized_name]
+            ),
+            caveats.ProjectID(
+                project_ids=[str(project_a.id), str(project_b.id)]
+            ),
+        ]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 1
+
+    def test_tokens_with_trusted_publishing_count_mixed_projects(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        project_with_tp = ProjectFactory.create()
+        project_without_tp = ProjectFactory.create()
+        GitHubPublisherFactory.create(projects=[project_with_tp])
+
+        macaroon = MacaroonFactory.create(user_id=user.id)
+        macaroon.caveats = [
+            caveats.ProjectName(
+                normalized_names=[
+                    project_with_tp.normalized_name,
+                    project_without_tp.normalized_name,
+                ]
+            ),
+            caveats.ProjectID(
+                project_ids=[str(project_with_tp.id), str(project_without_tp.id)]
+            ),
+        ]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 0
+
+    def test_tokens_with_trusted_publishing_count_mixed_macaroons(self, db_request):
+        user = UserFactory.create()
+        db_request.user = user
+        db_request.find_service = lambda *a, **kw: pretend.stub()
+
+        tp_project_a = ProjectFactory.create()
+        tp_project_b = ProjectFactory.create()
+        non_tp_project = ProjectFactory.create()
+        GitHubPublisherFactory.create(projects=[tp_project_a])
+        GitHubPublisherFactory.create(projects=[tp_project_b])
+
+        qualifying_a = MacaroonFactory.create(
+            user_id=user.id, description="qualifying-a"
+        )
+        qualifying_a.caveats = [
+            caveats.ProjectID(project_ids=[str(tp_project_a.id)]),
+        ]
+
+        qualifying_b = MacaroonFactory.create(
+            user_id=user.id, description="qualifying-b"
+        )
+        qualifying_b.caveats = [
+            caveats.ProjectID(project_ids=[str(tp_project_b.id)]),
+        ]
+
+        non_qualifying = MacaroonFactory.create(
+            user_id=user.id, description="non-qualifying"
+        )
+        non_qualifying.caveats = [
+            caveats.ProjectID(project_ids=[str(non_tp_project.id)]),
+        ]
+
+        user_scoped = MacaroonFactory.create(
+            user_id=user.id, description="user-scoped"
+        )
+        user_scoped.caveats = [caveats.RequestUser(user_id=str(user.id))]
+
+        view = views.ProvisionMacaroonViews(db_request)
+        assert view.tokens_with_trusted_publishing_count == 2
 
     def test_project_names(self, db_request):
         user = UserFactory.create()

@@ -18,6 +18,17 @@
     {% set upload_url = "https://upload.pypi.org/legacy/" %}
   {% endif %}
   <h1 class="page-title">{{ title }}</h1>
+  {% if tokens_with_trusted_publishing_count > 0 %}
+    <div class="callout-block callout-block--warning">
+      <p>
+        {% trans count=tokens_with_trusted_publishing_count %}
+          You have {{ count }} API token attached to a project that is also configured for trusted publishing. You may want to remove it, since trusted publishing supersedes API tokens.
+        {% pluralize %}
+          You have {{ count }} API tokens attached to projects that are also configured for trusted publishing. You may want to remove them, since trusted publishing supersedes API tokens.
+        {% endtrans %}
+      </p>
+    </div>
+  {% endif %}
   {% if serialized_macaroon %}
     <section id="provisioned-key" data-controller="clipboard">
       <h2>{% trans macaroon_description=macaroon.description %}Token for "{{ macaroon_description }}"{% endtrans %}</h2>
